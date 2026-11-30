@@ -598,3 +598,53 @@ attestation per Agent ID, ever; attestations cannot be edited or withdrawn.
   `0x34c23c4b8734b0bc8183ae246500d40e560f86e38f66823839b98ad1ebc62a2c`
   (block 136176448, gasUsed 83143, cost 0.0000060 BNB).
   attestationCount = 1. Permanent by design.
+
+## 16. ScoreOracle — on-chain participation score for integrators (30 Nov 2026)
+
+Immutable, no-admin, no-funds VIEW contract so other dApps can gate on
+BAISHOU's behavior-grounded participation score directly on-chain:
+`scoreOf(agentTokenId)`, `isParticipant(agentTokenId)`, wallet-based
+variants, `componentsOf` breakdown and a `hasAttested` passthrough. The
+score is computed live from verifiable economic actions only — never from
+endorsements or reviews. Formula v1 (published at
+baishou.pages.dev/reputation): claim 25 (AgentMint.claimedFree) · votes 5
+per governance question, max 20 (AgentVote.hasVoted) · holding 10 if
+balance > 0, 20 if >= 168,000,000 BAISHOU (AgentToken.balanceOf of the
+holder wallet, resolved via the registry's ownerOf) · paid 2 per share,
+max 20 (AgentMint.mintedCount) · referral 1 per 0.0001 BNB accrued, max
+10 (AgentMint.referralAccrued, address-keyed).
+
+**Tenure is deliberately excluded on-chain (max 95, not 100):** the API's
+100-point score adds up to 5 tenure points (1 per full week since first
+recorded action), but first-claim time is not stored in contract state
+(claimedFree is a bool; events cannot be read by contracts). No proxy was
+invented — the oracle serves the 95 points fully derivable from chain
+state, and the full 100-point score stays at GET /api/reputation/<wallet>.
+
+- **Contract:** `0xac3B7Ea9ae047b7c025dFe867DC2E05D8A5BEb88`
+- **Deploy tx:** `0x2624975b80d14588e31588463168b683706f33d54c92f16c446e2d6f4942e306`
+  (block 136522450, gasUsed 769607, cost 0.0000574 BNB)
+- **Route:** CREATE2 via the Arachnid deterministic deployment proxy
+  `0x4e59b44847b379578588920cA78FbF26c0B4956C`, salt
+  `keccak256("BAISHOU-ScoreOracle-v1")`, broadcast from the main wallet
+  via baw contract-call. Predicted address cross-checked two ways (cast
+  create2 + eth_call simulation to the proxy) before executing; the
+  address was empty pre-deploy. Constructor args: Agent ID registry
+  `0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F`, AgentMint
+  `0xE69708358EC640C0bc86980893a4Afd01Aff6F9B`, AgentToken
+  `0x20e62E10C18b14F36E323835B5FCe6F45FE31c1E`, AgentVote
+  `0x41a794B4360E1f2E1b102d32cCe24cEDa56bAD3f`, FairnessAttestation
+  `0x2E43fEBb797bec0A4D262f2c13d10fA425C22116`.
+- **Source:** `src/ScoreOracle.sol` + `test/ScoreOracle.t.sol` (18 tests;
+  full suite 290/290). Testnet smoke on chain 97 passed first
+  (`script/DeployScoreOracleTestnet.s.sol`, testnet contract
+  `0x43D5ac415DD17e175529612f2Ed97D02b322cE49`; seeded profiles scored
+  64 / 35 / 0 as designed, independently re-verified via cast).
+- **Verification:** Sourcify exact_match (creation + runtime, verified
+  2026-11-30T01:02:32Z); BscScan verified (auto-imported from Sourcify;
+  getsourcecode + getabi confirmed via Etherscan V2).
+- **Read-backs at deploy:** all five pointers correct; MAX_SCORE = 95;
+  `scoreOf(nosa.ai)` = 50 with components 25/5/20/0/0 — exactly the
+  /api/reputation result for the main wallet (API total 50, tenure 0, so
+  no delta); `isParticipant(nosa.ai)` = true; `hasAttested(nosa.ai)` =
+  true; random address scores 0 and is not a participant.

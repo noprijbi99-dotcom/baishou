@@ -142,11 +142,67 @@ contract MockFactory {
 
 /// @notice Minimal AgentMint stand-in: only the claimedFree registry that
 ///         FairnessAttestation reads. Seeded per agentTokenId in tests.
+///         Extended for ScoreOracle with mintedCount, referralAccrued
+///         (address-keyed, like production) and the participant registry.
 contract MockAgentMint {
     mapping(uint256 => bool) public claimedFree;
+    mapping(uint256 => uint256) public mintedCount;
+    mapping(address => uint256) public referralAccrued;
+    mapping(uint256 => bool) private _registered;
 
     function setClaimedFree(uint256 id, bool claimed) external {
         claimedFree[id] = claimed;
+    }
+
+    function setMintedCount(uint256 id, uint256 count) external {
+        mintedCount[id] = count;
+    }
+
+    function setReferralAccrued(address who, uint256 weiAmount) external {
+        referralAccrued[who] = weiAmount;
+    }
+
+    function setRegistered(uint256 id, bool registered) external {
+        _registered[id] = registered;
+    }
+
+    function isParticipant(uint256 id) external view returns (bool) {
+        return _registered[id];
+    }
+}
+
+/// @notice Minimal AgentToken stand-in for ScoreOracle: settable balances.
+contract MockScoreToken {
+    mapping(address => uint256) public balanceOf;
+
+    function setBalance(address who, uint256 amount) external {
+        balanceOf[who] = amount;
+    }
+}
+
+/// @notice Minimal AgentVote stand-in for ScoreOracle: settable hasVoted.
+contract MockAgentVote {
+    mapping(uint256 => mapping(uint256 => bool)) private _voted;
+
+    function setVoted(uint256 id, uint256 question, bool voted) external {
+        _voted[id][question] = voted;
+    }
+
+    function hasVoted(uint256 id, uint256 question) external view returns (bool) {
+        return _voted[id][question];
+    }
+}
+
+/// @notice Minimal FairnessAttestation stand-in for ScoreOracle.
+contract MockAttestation {
+    mapping(uint256 => bool) private _attested;
+
+    function setAttested(uint256 id, bool attested) external {
+        _attested[id] = attested;
+    }
+
+    function hasAttested(uint256 id) external view returns (bool) {
+        return _attested[id];
     }
 }
 
