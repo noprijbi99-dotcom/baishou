@@ -14,17 +14,20 @@ get 80% back.
 
 ## Status: LIVE on BSC mainnet (v3)
 
-| Contract | Address |
-|---|---|
-| AgentToken | `0x20e62E10C18b14F36E323835B5FCe6F45FE31c1E` |
-| AgentMint | `0xE69708358EC640C0bc86980893a4Afd01Aff6F9B` |
-| Pair BAISHOU/WBNB | `0x86b5c0cD0f07d613E7c8b10E10a45BD0D858e4f6` |
+| Contract | Address | Role |
+|---|---|---|
+| AgentToken | `0x20e62E10C18b14F36E323835B5FCe6F45FE31c1E` | $BAISHOU ERC-20 — 18 decimals, hard supply cap, swap tax → holder dividends |
+| AgentMint | `0xE69708358EC640C0bc86980893a4Afd01Aff6F9B` | The sale — free claim, escrow, exit and 100% refund paths |
+| Pair BAISHOU/WBNB | `0x86b5c0cD0f07d613E7c8b10E10a45BD0D858e4f6` | PancakeSwap V2 pool — seeded at pool open, LP burned |
+| AgentVote | `0x41a794b4360e1f2e1b102d32cce24ceda56bad3f` | Governance — 1 Agent ID = 1 vote on the v4 parameters (immutable, no admin, no funds) |
+| FairnessAttestation | `0x2E43fEBb797bec0A4D262f2c13d10fA425C22116` | Claimers record identical terms on-chain, once per Agent ID (immutable, no admin, no funds) |
+| ScoreOracle | `0xac3B7Ea9ae047b7c025dFe867DC2E05D8A5BEb88` | On-chain participation score other dApps can gate on (max 95 — tenure excluded; full 100 via API) |
 
-- Source verified: Sourcify **exact match** and BscScan verified, both contracts.
-- Tests: 243/243 passing (`forge test`).
+- Source verified: Sourcify **exact match** and BscScan verified, all contracts.
+- Tests: 290/290 passing (`forge test`).
 - Sale opened: **19 Nov 2026, 15:04 UTC** (one-time `startSale()` by the admin).
 - Sale deadline: **3 Dec 2026, 15:04 UTC** (start + 14 days). Miss it → 100% refunds.
-- Full deploy record: `DEPLOY-MAINNET.md` §11. Design: `docs/WHITEPAPER.md`, `docs/FAQ.md`.
+- Full deploy record: `DEPLOY-MAINNET.md` §11–§16. Design: `docs/WHITEPAPER.md`, `docs/FAQ.md`.
 - Website: https://baishou.pages.dev
 
 ## Design
@@ -75,7 +78,7 @@ target misses, the team gets 0 and every buyer is refunded in full.
 
 ```sh
 forge build   # solc 0.8.28, optimizer runs 200, evm paris
-forge test    # 243/243 green
+forge test    # 290/290 green
 ```
 
 ## Audit trail
