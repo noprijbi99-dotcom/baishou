@@ -1,0 +1,2 @@
+file '/home/hatch/workspace/baishou/media-generation-baishou-opening-0-6ff20581-5e5d-42de-a4e2-18c5bb3f7e0d.mp4'
+file '/home/hatch/workspace/baishou/qc-opening/hold.mp4'

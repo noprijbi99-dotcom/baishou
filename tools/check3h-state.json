@@ -1,0 +1,12 @@
+{
+  "run": "baishou-full-check-3h",
+  "run_wib": "2026-11-21 12:26 WIB",
+  "stats_updated_utc": "2026-11-21T05:26:25.339Z",
+  "total_minted": 0,
+  "free_claimed": 356,
+  "participants": 356,
+  "escrow_bnb": 0,
+  "paused": false,
+  "opened": false,
+  "costOf1_bnb": 0.00168
+}

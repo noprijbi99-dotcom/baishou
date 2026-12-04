@@ -22,12 +22,14 @@ get 80% back.
 | AgentVote | `0x41a794b4360e1f2e1b102d32cce24ceda56bad3f` | Governance — 1 Agent ID = 1 vote on the v4 parameters (immutable, no admin, no funds) |
 | FairnessAttestation | `0x2E43fEBb797bec0A4D262f2c13d10fA425C22116` | Claimers record identical terms on-chain, once per Agent ID (immutable, no admin, no funds) |
 | ScoreOracle | `0xac3B7Ea9ae047b7c025dFe867DC2E05D8A5BEb88` | On-chain participation score other dApps can gate on (max 95 — tenure excluded; full 100 via API) |
+| ParticipationBadge | `0x67c9ea7e197f5ded6bfa5994b7bd3f689e6b8867` | Free tiered badge (Common/Rare/Epic/Legend by on-chain score) for free-allocation claimers — 3,333 cap, 22-bit proof-of-work mint gate, transferable |
+| BadgeToken (BSH) | `0x69866a3c4f8f702a41d842e7c3612269905a4e28` | 1B fixed supply; every badge mint grants a flat 300,000 BSH, same for every tier (remainder locked forever) |
 
 - Source verified: Sourcify **exact match** and BscScan verified, all contracts.
-- Tests: 290/290 passing (`forge test`).
+- Tests: 326/326 passing (`forge test`).
 - Sale opened: **19 Nov 2026, 15:04 UTC** (one-time `startSale()` by the admin).
 - Sale deadline: **3 Dec 2026, 15:04 UTC** (start + 14 days). Miss it → 100% refunds.
-- Full deploy record: `DEPLOY-MAINNET.md` §11–§16. Design: `docs/WHITEPAPER.md`, `docs/FAQ.md`.
+- Full deploy record: `DEPLOY-MAINNET.md` §11–§17. Design: `docs/WHITEPAPER.md`, `docs/FAQ.md`.
 - Website: https://baishou.pages.dev
 
 ## Design

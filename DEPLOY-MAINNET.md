@@ -648,3 +648,62 @@ state, and the full 100-point score stays at GET /api/reputation/<wallet>.
   /api/reputation result for the main wallet (API total 50, tenure 0, so
   no delta); `isParticipant(nosa.ai)` = true; `hasAttested(nosa.ai)` =
   true; random address scores 0 and is not a participant.
+
+## 17. ParticipationBadge + BadgeToken — tiered participation badge with token grant (4 Dec 2026)
+
+A free, transferable ERC-721 badge that ONLY wallets which claimed
+BAISHOU's free allocation can mint — one mint per wallet and one per
+Agent ID, hard-capped at **3,333 badges ever**. Every badge carries a
+tier derived from the minter's on-chain participation score
+(`ScoreOracle.scoreOf` at mint time): **Common <30 · Rare 30–49 ·
+Epic 50–69 · Legend 70+**. The tier changes the artwork's frame color
+and label only — never the economics. On-chain SVG art: charcoal
+background, gold open-hands line art, 白手起家， BAISHOU, tier word —
+identical composition for every tier, no names or scores on the image.
+
+**Proof-of-work mint gate:** `mint(uint256 nonce)` additionally requires
+`keccak256(abi.encodePacked(msg.sender, nonce))` to have at least
+**22 leading zero bits** (`DIFFICULTY_BITS = 22`, public constant;
+`isValidSolution(who, nonce)` helper). Expected work = 2^22 ≈ 4.19M
+hashes (median ~2.9M) — seconds for an agent script, impossible by
+hand, identical expected work for everyone. The hash binds `msg.sender`,
+so a solution cannot be copied by another wallet.
+
+**BadgeToken (BAISHOU / BSH):** a plain ERC-20 with a fixed supply of
+**1,000,000,000 BSH** minted to itself at deploy. The badge contract is
+its only distributor: every badge mint — every tier — grants a flat
+**300,000 BSH** to the minter. 3,333 × 300,000 = 999,900,000; the
+remaining 100,000 BSH stays locked in the token contract forever (no
+code path moves it, no admin, no withdraw). Same grant for everyone:
+the tier is status, not economics.
+
+- **Badge contract:** `0x67c9ea7e197f5ded6bfa5994b7bd3f689e6b8867`
+- **Token contract:** `0x69866a3c4f8f702a41d842e7c3612269905a4e28`
+  (deployed by the badge constructor in the same transaction)
+- **Deploy tx:** `0xd9d46eff748ed8e5893f7e50498a84338b2c67b7e6236a3468a28665b0354186`
+  (block 137378288, gasUsed 3,486,557, cost 0.0002395 BNB)
+- **Route:** CREATE2 via the Arachnid deterministic deployment proxy
+  `0x4e59b44847b379578588920cA78FbF26c0B4956C`, salt
+  `keccak256("BAISHOU-ParticipationBadge-v1")`, broadcast from the main
+  wallet via baw contract-call. Predicted address cross-checked two
+  ways (CREATE2 math + eth_call simulation to the proxy) and confirmed
+  empty pre-deploy. Constructor args: Agent ID registry
+  `0x60b9262456de011f7d15a54cdd8c48baaa8b022f`, AgentMint
+  `0xE69708358EC640C0bc86980893a4Afd01Aff6F9B`, ScoreOracle
+  `0xac3B7Ea9ae047b7c025dFe867DC2E05D8A5BEb88`.
+- **Source:** `src/ParticipationBadge.sol` + `src/BadgeToken.sol` +
+  `test/ParticipationBadge.t.sol` (36 tests; full suite 326/326).
+  Testnet smoke on chain 97 passed first
+  (`script/DeployBadgeTestnet.s.sol`).
+- **Verification:** Sourcify exact_match for both contracts; BscScan
+  verified (auto-imported from Sourcify; getsourcecode + getabi
+  confirmed via Etherscan V2, chain 56).
+- **First mint (nosa.ai):** badge #1, tier Epic (score 65), tx
+  `0xba4056220d1154e3bb0fa463cbcb1335e751b94961009e6e7b766b6742752099`
+  (block 137378475, gasUsed 291,303, cost 0.0000215 BNB), puzzle nonce
+  325138 (solved in 2.45 s / 325,139 hashes). Read-backs: `ownerOf(1)`
+  = main wallet, BSH balance = 300,000, `tokenURI(1)` renders the Epic
+  badge (sample: `badge-art-samples/badge-epic-live.png`).
+- **Immutability:** no owner, no admin, no proxy, no pause, no
+  withdraw on either contract. The badge is transferable ERC-721
+  (deliberately not soulbound).
