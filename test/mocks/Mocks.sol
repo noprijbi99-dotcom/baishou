@@ -206,6 +206,27 @@ contract MockAttestation {
     }
 }
 
+/// @notice Minimal ScoreOracle stand-in for ParticipationBadge: settable
+///         scoreOf per agentTokenId, plus a switch to make it revert so the
+///         badge's try/catch fallback can be tested.
+contract MockScoreOracle {
+    mapping(uint256 => uint256) private _scores;
+    bool public reverting;
+
+    function setScore(uint256 id, uint256 score) external {
+        _scores[id] = score;
+    }
+
+    function setReverting(bool value) external {
+        reverting = value;
+    }
+
+    function scoreOf(uint256 id) external view returns (uint256) {
+        require(!reverting, "oracle down");
+        return _scores[id];
+    }
+}
+
 /// @notice Minimal Agent ID registry mock (IAgentHandles: handleOf + ownerOf).
 contract MockRegistry {
     mapping(address => string) private _handles;
