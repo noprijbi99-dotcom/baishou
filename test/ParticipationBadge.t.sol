@@ -4,6 +4,10 @@
 // (id = keccak256(handle), ok = ownerOf(id) == user) and the claim check is
 // AgentMint.claimedFree(id), mocked here with MockAgentMint. The score
 // snapshot comes from ScoreOracle.scoreOf(id), mocked with MockScoreOracle.
+// Every mint also needs a proof-of-work nonce (22 leading zero bits on
+// keccak256(abi.encodePacked(minter, nonce))); the _solve helper below
+// searches for one, starting from precomputed hints so the suite stays
+// fast. One puzzle test performs a genuine from-zero search.
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
@@ -71,7 +75,90 @@ contract ParticipationBadgeTest is Test {
         oracle.setScore(ALICE_ID, 65); // Epic
         oracle.setScore(BOB_ID, 35); // Rare
 
+        // Precomputed valid puzzle nonces (first solution per wallet,
+        // found by an offline search; _solve verifies from the hint).
+        _hints[alice] = 16080020;
+        _hints[bob] = 541175;
+        _hints[carol] = 2862771;
+        _hints[dave] = 3226883;
+        _hints[stranger] = 4675930;
+
         vm.warp(1_800_000_000);
+    }
+
+    // ---------- proof-of-work helpers ----------
+
+    uint256 internal constant PUZZLE_BITS = 22; // mirrors badge.DIFFICULTY_BITS()
+
+    mapping(address => uint256) internal _hints;
+
+    // First valid nonce for makeAddr("claimer" ++ i), i = 0..19, matching
+    // the loop in test_grantInvariantAcrossManyMints.
+    uint256[20] internal claimerHints = [
+        764018,
+        950905,
+        4446081,
+        1292366,
+        2676390,
+        3199924,
+        7348162,
+        1242224,
+        2858794,
+        4763808,
+        1557135,
+        2326954,
+        7976755,
+        896488,
+        1091459,
+        3623582,
+        4104921,
+        1023679,
+        1015658,
+        11739698
+    ];
+
+    /// @notice Search upward from the precomputed hint until a valid
+    ///         nonce for `user` is found. Pure local computation (no
+    ///         external calls), so it is safe between vm.prank and mint.
+    function _solve(address user) internal view returns (uint256) {
+        return _search(user, _hints[user]);
+    }
+
+    /// @notice Genuine from-zero search (used by the puzzle test).
+    function _solveFromZero(address user) internal pure returns (uint256) {
+        return _search(user, 0);
+    }
+
+    function _search(address user, uint256 start) internal pure returns (uint256 nonce) {
+        uint256 target = uint256(1) << (256 - PUZZLE_BITS);
+        bytes memory buf = new bytes(52);
+        assembly {
+            mstore(add(buf, 32), shl(96, user))
+        }
+        nonce = start;
+        while (true) {
+            assembly {
+                mstore(add(buf, 52), nonce)
+            }
+            if (uint256(keccak256(buf)) < target) return nonce;
+            nonce++;
+        }
+    }
+
+    /// @notice First nonce (from 0) that is NOT a valid solution.
+    function _invalidNonce(address user) internal pure returns (uint256 nonce) {
+        uint256 target = uint256(1) << (256 - PUZZLE_BITS);
+        bytes memory buf = new bytes(52);
+        assembly {
+            mstore(add(buf, 32), shl(96, user))
+        }
+        while (true) {
+            assembly {
+                mstore(add(buf, 52), nonce)
+            }
+            if (uint256(keccak256(buf)) >= target) return nonce;
+            nonce++;
+        }
     }
 
     // ---------- wiring ----------
@@ -107,22 +194,81 @@ contract ParticipationBadgeTest is Test {
     function test_nonHolderReverts() public {
         vm.prank(stranger);
         vm.expectRevert(ParticipationBadge.NotAgentIdHolder.selector);
-        badge.mint();
+        badge.mint(_solve(stranger));
     }
 
     function test_handleWithoutOwnershipReverts() public {
         registry.setHandle(dave, "alice"); // ALICE_ID is owned by alice
         vm.prank(dave);
         vm.expectRevert(ParticipationBadge.NotAgentIdHolder.selector);
-        badge.mint();
+        badge.mint(_solve(dave));
     }
 
     function test_holderWhoNeverClaimedReverts() public {
         vm.prank(carol);
         vm.expectRevert(ParticipationBadge.NotFreeClaimer.selector);
-        badge.mint();
+        badge.mint(_solve(carol));
         assertEq(badge.totalMinted(), 0);
         assertFalse(badge.hasBadge(carol));
+    }
+
+    // ---------- proof of work ----------
+
+    function test_puzzleDifficultyConstant() public view {
+        assertEq(badge.DIFFICULTY_BITS(), 22);
+        assertEq(PUZZLE_BITS, badge.DIFFICULTY_BITS());
+    }
+
+    function test_puzzleValidNonceMints() public {
+        // Genuine from-zero search in-test (no hint). Bob's first
+        // solution is early (541,175), keeping this test fast.
+        uint256 nonce = _solveFromZero(bob);
+        assertTrue(badge.isValidSolution(bob, nonce));
+        vm.prank(bob);
+        uint256 badgeId = badge.mint(nonce);
+        assertEq(badgeId, 1);
+        assertEq(badge.ownerOf(1), bob);
+        assertEq(token.balanceOf(bob), 300_000 ether);
+    }
+
+    function test_puzzleInvalidNonceReverts() public {
+        uint256 bad = _invalidNonce(alice);
+        assertFalse(badge.isValidSolution(alice, bad));
+        vm.prank(alice);
+        vm.expectRevert(ParticipationBadge.InvalidPuzzleSolution.selector);
+        badge.mint(bad);
+        assertEq(badge.totalMinted(), 0);
+        assertEq(token.balanceOf(alice), 0);
+        // The failed attempt does not consume the allowance.
+        vm.prank(alice);
+        badge.mint(_solve(alice));
+        assertEq(badge.totalMinted(), 1);
+    }
+
+    function test_puzzleNonceBoundToWallet() public {
+        uint256 aliceNonce = _solve(alice);
+        assertTrue(badge.isValidSolution(alice, aliceNonce));
+        // Alice's solution must not validate for Bob; if it ever did,
+        // take Alice's next solution instead.
+        while (badge.isValidSolution(bob, aliceNonce)) {
+            aliceNonce = _search(alice, aliceNonce + 1);
+        }
+        assertFalse(badge.isValidSolution(bob, aliceNonce));
+        vm.prank(bob);
+        vm.expectRevert(ParticipationBadge.InvalidPuzzleSolution.selector);
+        badge.mint(aliceNonce);
+        // Bob's own solution works.
+        vm.prank(bob);
+        badge.mint(_solve(bob));
+        assertEq(badge.totalMinted(), 1);
+        assertEq(badge.ownerOf(1), bob);
+    }
+
+    function test_isValidSolutionHelper() public view {
+        assertTrue(badge.isValidSolution(alice, _solve(alice)));
+        assertTrue(badge.isValidSolution(bob, _solve(bob)));
+        assertFalse(badge.isValidSolution(alice, _invalidNonce(alice)));
+        assertFalse(badge.isValidSolution(bob, _invalidNonce(bob)));
     }
 
     // ---------- minting ----------
@@ -131,7 +277,7 @@ contract ParticipationBadgeTest is Test {
         vm.expectEmit(true, true, true, true);
         emit ParticipationBadge.BadgeMinted(1, alice, ALICE_ID, 65, ParticipationBadge.Tier.Epic);
         vm.prank(alice);
-        uint256 badgeId = badge.mint();
+        uint256 badgeId = badge.mint(_solve(alice));
 
         assertEq(badgeId, 1);
         assertEq(badge.totalMinted(), 1);
@@ -155,16 +301,16 @@ contract ParticipationBadgeTest is Test {
 
     function test_secondMintReverts() public {
         vm.startPrank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
         vm.expectRevert(ParticipationBadge.AlreadyMinted.selector);
-        badge.mint();
+        badge.mint(_solve(alice));
         vm.stopPrank();
         assertEq(badge.totalMinted(), 1);
     }
 
     function test_secondWalletSameAgentIdReverts() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         // The same Agent ID moves to Dave's wallet: still one mint ever.
         registry.setHandle(alice, "");
@@ -173,15 +319,15 @@ contract ParticipationBadgeTest is Test {
 
         vm.prank(dave);
         vm.expectRevert(ParticipationBadge.AlreadyMinted.selector);
-        badge.mint();
+        badge.mint(_solve(dave));
         assertEq(badge.totalMinted(), 1);
     }
 
     function test_sequentialBadgeIds() public {
         vm.prank(alice);
-        assertEq(badge.mint(), 1);
+        assertEq(badge.mint(_solve(alice)), 1);
         vm.prank(bob);
-        assertEq(badge.mint(), 2);
+        assertEq(badge.mint(_solve(bob)), 2);
         assertEq(badge.totalMinted(), 2);
         (, , uint8 bobScore, ParticipationBadge.Tier bobTier, ) = badge.badgeInfo(2);
         assertEq(bobScore, 35);
@@ -191,7 +337,7 @@ contract ParticipationBadgeTest is Test {
     function test_oracleFailureDoesNotBlockMint() public {
         oracle.setReverting(true);
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
         (, , uint8 score, ParticipationBadge.Tier tier, ) = badge.badgeInfo(1);
         assertEq(score, 0);
         assertEq(uint256(tier), uint256(ParticipationBadge.Tier.Common));
@@ -200,7 +346,7 @@ contract ParticipationBadgeTest is Test {
     function test_scoreClampedTo95() public {
         oracle.setScore(ALICE_ID, 10_000);
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
         (, , uint8 score, ParticipationBadge.Tier tier, ) = badge.badgeInfo(1);
         assertEq(score, 95);
         assertEq(uint256(tier), uint256(ParticipationBadge.Tier.Legend));
@@ -229,7 +375,7 @@ contract ParticipationBadgeTest is Test {
 
     function test_transferFrom() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         vm.prank(alice);
         badge.transferFrom(alice, bob, 1);
@@ -248,7 +394,7 @@ contract ParticipationBadgeTest is Test {
 
     function test_transferByApprovedAndOperator() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         vm.prank(alice);
         badge.approve(carol, 1);
@@ -269,7 +415,7 @@ contract ParticipationBadgeTest is Test {
 
     function test_transferReverts() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         // Stranger cannot move it.
         vm.prank(stranger);
@@ -297,7 +443,7 @@ contract ParticipationBadgeTest is Test {
         BadReceiver bad = new BadReceiver();
 
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         vm.prank(alice);
         badge.safeTransferFrom(alice, address(good), 1);
@@ -310,7 +456,7 @@ contract ParticipationBadgeTest is Test {
 
     function test_approveReverts() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         vm.prank(stranger);
         vm.expectRevert(ParticipationBadge.NotApproved.selector);
@@ -325,12 +471,12 @@ contract ParticipationBadgeTest is Test {
         // Receiving a badge by transfer does not consume the mint
         // allowance: Bob (a claimer) can still mint his own.
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
         vm.prank(alice);
         badge.transferFrom(alice, bob, 1);
 
         vm.prank(bob);
-        uint256 bobBadge = badge.mint();
+        uint256 bobBadge = badge.mint(_solve(bob));
         assertEq(bobBadge, 2);
         assertEq(badge.balanceOf(bob), 2);
     }
@@ -339,7 +485,7 @@ contract ParticipationBadgeTest is Test {
 
     function test_burnByOwner() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         vm.expectEmit(true, true, false, true);
         emit ParticipationBadge.BadgeBurned(1, alice);
@@ -356,12 +502,12 @@ contract ParticipationBadgeTest is Test {
         // Burning does not reopen the allowance.
         vm.prank(alice);
         vm.expectRevert(ParticipationBadge.AlreadyMinted.selector);
-        badge.mint();
+        badge.mint(_solve(alice));
     }
 
     function test_burnReverts() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         vm.prank(bob);
         vm.expectRevert(ParticipationBadge.NotApproved.selector);
@@ -389,7 +535,7 @@ contract ParticipationBadgeTest is Test {
 
     function test_tokenUriShape() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
         string memory uri = badge.tokenURI(1);
         bytes memory b = bytes(uri);
         bytes memory prefix = bytes("data:application/json;base64,");
@@ -416,9 +562,9 @@ contract ParticipationBadgeTest is Test {
 
     function test_flatGrantEveryTier() public {
         vm.prank(alice); // Epic (65)
-        badge.mint();
+        badge.mint(_solve(alice));
         vm.prank(bob); // Rare (35)
-        badge.mint();
+        badge.mint(_solve(bob));
 
         assertEq(token.balanceOf(alice), 300_000 ether);
         assertEq(token.balanceOf(bob), 300_000 ether);
@@ -434,9 +580,10 @@ contract ParticipationBadgeTest is Test {
             registry.setOwner(id, user);
             mint.setClaimedFree(id, true);
             oracle.setScore(id, i * 5); // spread across tiers
+            _hints[user] = claimerHints[i];
 
             vm.prank(user);
-            badge.mint();
+            badge.mint(_solve(user));
 
             assertEq(token.balanceOf(user), 300_000 ether);
             assertEq(
@@ -459,7 +606,7 @@ contract ParticipationBadgeTest is Test {
 
     function test_tokenIsPlainErc20() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
 
         vm.prank(alice);
         token.transfer(bob, 1_000 ether);
@@ -475,7 +622,7 @@ contract ParticipationBadgeTest is Test {
 
     function test_badgeTransferAndBurnDoNotMoveTokens() public {
         vm.prank(alice);
-        badge.mint();
+        badge.mint(_solve(alice));
         assertEq(token.balanceOf(alice), 300_000 ether);
 
         vm.prank(alice);
@@ -500,18 +647,18 @@ contract ParticipationBadgeTest is Test {
 
         vm.prank(bob);
         vm.expectRevert(ParticipationBadge.SupplyExhausted.selector);
-        badge.mint();
+        badge.mint(_solve(bob));
     }
 
     function test_lastBadgeMintsAtCap() public {
         vm.store(address(badge), bytes32(uint256(0)), bytes32(uint256(3332)));
         vm.prank(bob);
-        uint256 badgeId = badge.mint();
+        uint256 badgeId = badge.mint(_solve(bob));
         assertEq(badgeId, 3333);
         assertEq(badge.totalMinted(), 3333);
 
         vm.prank(alice);
         vm.expectRevert(ParticipationBadge.SupplyExhausted.selector);
-        badge.mint();
+        badge.mint(_solve(alice));
     }
 }

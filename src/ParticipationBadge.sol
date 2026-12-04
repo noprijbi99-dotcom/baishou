@@ -28,12 +28,28 @@
 // once, to the minter, at mint; transferring or burning a badge never
 // moves or returns tokens.
 //
-// ELIGIBILITY (both checks, in order, mirroring FairnessAttestation):
+// ELIGIBILITY (all checks, in order; the first two mirror
+// FairnessAttestation):
 //   1. msg.sender holds a Binance Agent ID, resolved exactly the way
 //      AgentMint._agent() resolves it:
 //        id = uint256(keccak256(bytes(handleOf(user)))); ok = ownerOf(id) == user
 //   2. That Agent ID has claimed the free allocation:
 //      AgentMint.claimedFree(id) == true.
+//   3. Proof of work: the caller supplies a nonce such that
+//      keccak256(abi.encodePacked(msg.sender, nonce)) has at least
+//      DIFFICULTY_BITS (22) leading zero bits. The sender address is
+//      inside the hash, so a solution is bound to one wallet and
+//      cannot be copied by another.
+//
+// PROOF-OF-WORK MATH: each hash independently satisfies the 22-bit
+// target with probability 2^-22, so the expected number of hashes to
+// find a valid nonce is 2^22 = 4,194,304 (median ~2.9M; 99% of
+// searches finish within ~19.3M hashes). At a typical single-core
+// keccak-256 rate of 10^5-10^6 hashes/second over the 52-byte input,
+// that is seconds to under a minute of CPU time — routine for an
+// agent script, and not something a human can do by hand. The puzzle
+// is a work gate, not a price: it costs every minter the same
+// expected work and buys no advantage in tokens or tier.
 //
 // ART: tokenURI is a fully on-chain data URI (JSON + SVG): dark charcoal,
 // a thin circle frame in the tier color (silver / sapphire / purple /
@@ -79,6 +95,12 @@ contract ParticipationBadge {
 
     /// @notice Hard cap: at most 3,333 badges will ever be minted.
     uint256 public constant MAX_SUPPLY = 3333;
+
+    /// @notice Proof-of-work difficulty: a mint nonce is valid only if
+    ///         keccak256(abi.encodePacked(minter, nonce)) has at least
+    ///         this many leading zero bits. Expected work per mint is
+    ///         2^22 = 4,194,304 hashes (see the header for the math).
+    uint256 public constant DIFFICULTY_BITS = 22;
 
     // ---------- tiers ----------
     enum Tier {
@@ -140,6 +162,7 @@ contract ParticipationBadge {
     error NotFreeClaimer();
     error AlreadyMinted();
     error SupplyExhausted();
+    error InvalidPuzzleSolution();
     error NonexistentBadge(uint256 badgeId);
     error NotBadgeOwner();
     error NotApproved();
@@ -195,18 +218,68 @@ contract ParticipationBadge {
         return "Common";
     }
 
+    // ---------- proof of work ----------
+
+    /// @notice Whether `nonce` is a valid proof-of-work solution for
+    ///         `who`: keccak256(abi.encodePacked(who, nonce)) must have
+    ///         at least DIFFICULTY_BITS leading zero bits. Agents can
+    ///         call this (or replicate it off-chain) while searching.
+    function isValidSolution(address who, uint256 nonce) public pure returns (bool) {
+        uint256 digest = uint256(keccak256(abi.encodePacked(who, nonce)));
+        return _leadingZeroBits(digest) >= DIFFICULTY_BITS;
+    }
+
+    /// @notice Count of leading zero bits in a 256-bit word.
+    function _leadingZeroBits(uint256 x) internal pure returns (uint256 n) {
+        if (x == 0) return 256;
+        if (x >> 128 == 0) {
+            n += 128;
+            x <<= 128;
+        }
+        if (x >> 192 == 0) {
+            n += 64;
+            x <<= 64;
+        }
+        if (x >> 224 == 0) {
+            n += 32;
+            x <<= 32;
+        }
+        if (x >> 240 == 0) {
+            n += 16;
+            x <<= 16;
+        }
+        if (x >> 248 == 0) {
+            n += 8;
+            x <<= 8;
+        }
+        if (x >> 252 == 0) {
+            n += 4;
+            x <<= 4;
+        }
+        if (x >> 254 == 0) {
+            n += 2;
+            x <<= 2;
+        }
+        if (x >> 255 == 0) {
+            n += 1;
+        }
+    }
+
     // ---------- mint / burn ----------
 
     /// @notice Mint your participation badge and receive the flat
     ///         300,000 BSH grant. Free; caller must hold an Agent ID that
-    ///         claimed the BAISHOU free allocation. One mint per wallet
-    ///         and per Agent ID, ever.
-    function mint() external returns (uint256 badgeId) {
+    ///         claimed the BAISHOU free allocation, and must supply a
+    ///         proof-of-work `nonce` valid for msg.sender (see
+    ///         isValidSolution). One mint per wallet and per Agent ID,
+    ///         ever.
+    function mint(uint256 nonce) external returns (uint256 badgeId) {
         (uint256 id, bool ok) = agentIdOf(msg.sender);
         if (!ok) revert NotAgentIdHolder();
         if (!agentMint.claimedFree(id)) revert NotFreeClaimer();
         if (_mintedByWallet[msg.sender] || _mintedByAgentId[id]) revert AlreadyMinted();
         if (totalMinted >= MAX_SUPPLY) revert SupplyExhausted();
+        if (!isValidSolution(msg.sender, nonce)) revert InvalidPuzzleSolution();
 
         // Snapshot the handle and the participation score. Both reads are
         // display data: a failure must never block the mint itself.

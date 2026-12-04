@@ -66,15 +66,33 @@ contract DeployBadgeTestnet is Script {
         _verifyPointers();
 
         vm.startBroadcast(aliceKey);
-        badge.mint();
+        badge.mint(_solve(alice));
         vm.stopBroadcast();
         vm.startBroadcast(bobKey);
-        badge.mint();
+        badge.mint(_solve(bob));
         vm.stopBroadcast();
 
         _verifyBadges();
         _verifyTokens();
         console.log("SMOKE OK");
+    }
+
+    /// @notice Search for a proof-of-work nonce valid for `user`
+    ///         (22 leading zero bits on keccak256(user || nonce)).
+    ///         Runs locally in the script EVM before broadcasting.
+    function _solve(address user) internal view returns (uint256 nonce) {
+        uint256 target = uint256(1) << (256 - badge.DIFFICULTY_BITS());
+        bytes memory buf = new bytes(52);
+        assembly {
+            mstore(add(buf, 32), shl(96, user))
+        }
+        while (true) {
+            assembly {
+                mstore(add(buf, 52), nonce)
+            }
+            if (uint256(keccak256(buf)) < target) return nonce;
+            nonce++;
+        }
     }
 
     function _deploy() internal {

@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Re-stage the BAISHOU ParticipationBadge mainnet deploy after the art fix.
+"""Re-stage the BAISHOU ParticipationBadge mainnet deploy.
 
 1. forge build -> creation bytecode
 2. initcode = creation code + constructor args (mainnet registrar/AgentMint/ScoreOracle)
 3. calldata = salt(keccak256("BAISHOU-ParticipationBadge-v1")) + initcode -> /tmp/badge-deploy-calldata.txt
 4. CREATE2 address via Arachnid proxy; sanity-check OLD initcode -> OLD predicted address
 5. Mainnet: cast code (must be 0x) + cast call simulation to proxy (must return new address)
-6. Anvil: etch proxy, deploy mocks, CREATE2-deploy badge (anvil args), seed, mint -> measure gas
+6. Anvil: etch proxy, deploy mocks, CREATE2-deploy badge (anvil args), seed,
+   solve the 22-bit proof-of-work puzzle for the anvil user, mint -> measure gas
+
+History: first staged after the art fix (predicted 0xf81B...742Ab), then
+re-staged for the consistent-art build (0xcc2b...1d7c8), now re-staged
+again with the proof-of-work mint gate.
 """
 import json
 import os
@@ -23,7 +28,10 @@ PROXY = "0x4e59b44847b379578588920cA78FbF26c0B4956C"
 REGISTRAR = "0x60b9262456de011f7d15a54cdd8c48baaa8b022f"
 AGENTMINT = "0xE69708358EC640C0bc86980893a4Afd01Aff6F9B"
 ORACLE = "0xac3B7Ea9ae047b7c025dFe867DC2E05D8A5BEb88"
-OLD_PREDICTED = "0xf81b5b87e2d726ab9b3cbeB5110e6218cb4742ab".lower()
+OLD_PREDICTED = "0xcc2bf36f4e44653cac6191decba208e1bff1d7c8".lower()
+# Precomputed proof-of-work solution for anvil default account #1
+# (0x70997970C51812dc3A010C7d01b50e0d17dc79C8), 22-bit target.
+ANVIL_USER_NONCE = 2331633
 
 
 def run(cmd, check=True, **kw):
@@ -48,6 +56,28 @@ def create2_address(salt_hex, initcode_hex):
 
 def abi_encode_addresses(addrs):
     return "".join(a[2:].lower().rjust(64, "0") for a in addrs)
+
+
+def solve_puzzle(addr_hex, bits=22):
+    """Find a nonce with >= bits leading zero bits on
+    keccak256(abi.encodePacked(addr, nonce)). Uses the precomputed
+    anvil nonce when the address matches, else searches."""
+    from Crypto.Hash import keccak
+
+    addr = bytes.fromhex(addr_hex[2:])
+    target = 1 << (256 - bits)
+
+    def valid(nonce):
+        k = keccak.new(digest_bits=256)
+        k.update(addr + nonce.to_bytes(32, "big"))
+        return int.from_bytes(k.digest(), "big") < target
+
+    if valid(ANVIL_USER_NONCE):
+        return ANVIL_USER_NONCE
+    nonce = 0
+    while not valid(nonce):
+        nonce += 1
+    return nonce
 
 
 def main():
@@ -131,7 +161,9 @@ def main():
         send(reg, "setOwner(uint256,address)", deployer, agent_id, user)
         send(mint, "setClaimedFree(uint256,bool)", deployer, agent_id, "true")
         send(oracle, "setScore(uint256,uint256)", deployer, agent_id, "65")
-        out = send(local_addr, "mint()", user_key)
+        nonce = solve_puzzle(user)
+        print(f"anvil user {user} puzzle nonce={nonce}")
+        out = send(local_addr, "mint(uint256)", user_key, str(nonce))
         mint_gas = int(json.loads(out)["gasUsed"], 16)
         print(f"anvil mint: gasUsed={mint_gas}")
 
